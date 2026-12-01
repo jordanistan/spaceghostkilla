@@ -281,7 +281,7 @@ class DownloadAndRunTests(unittest.TestCase):
         workflow = (root / ".github/workflows/codeql.yml").read_text()
         analyze = workflow.split("\njobs:\n  analyze:\n", 1)[1]
         checkout_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
-        codeql_sha = "1bd86f2fdb4b86187fa4059f16f31a3202acc9ea"
+        codeql_sha = "915412ff23e8b7659517e607487dbeae018f2934"
 
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn(
@@ -299,7 +299,10 @@ class DownloadAndRunTests(unittest.TestCase):
         self.assertEqual(analyze.count("persist-credentials: false"), 1)
         self.assertEqual(analyze.count(f"github/codeql-action/init@{codeql_sha}"), 1)
         self.assertEqual(analyze.count(f"github/codeql-action/analyze@{codeql_sha}"), 1)
-        uses = re.findall(r"(?m)^\s*-?\s*uses:\s*([^\s#]+)", workflow)
+        self.assertEqual(analyze.count("# v4.39.5"), 2)
+        uses = re.findall(
+            r"(?m)^[ \t]*(?:- )?uses:[ \t]*([^\s#]+)", workflow
+        )
         self.assertEqual(
             uses,
             [

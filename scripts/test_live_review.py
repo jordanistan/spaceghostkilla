@@ -35,6 +35,70 @@ from check_live_review import (
 )
 
 
+ROOT = Path(__file__).resolve().parents[1]
+LIVE_REVIEW_WORKFLOW = ROOT / ".github/workflows/live-review.yml"
+EXPECTED_LIVE_REVIEW_WORKFLOW = """name: Live services and download integrity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/check_live_review.py'
+      - 'scripts/test_live_review.py'
+      - 'services.html'
+      - 'service-assets/**'
+      - 'assets/downloads/SpaceGhostKilla-Cloud-Security-Quick-Audit-v1.2.pdf'
+      - 'assets/downloads/sgk-quick-audit-v1.2.zip'
+      - '.github/workflows/live-review.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/check_live_review.py'
+      - 'scripts/test_live_review.py'
+      - 'services.html'
+      - 'service-assets/**'
+      - 'assets/downloads/SpaceGhostKilla-Cloud-Security-Quick-Audit-v1.2.pdf'
+      - 'assets/downloads/sgk-quick-audit-v1.2.zip'
+      - '.github/workflows/live-review.yml'
+  schedule:
+    - cron: '29 14 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run offline verifier tests
+        run: python3 scripts/test_live_review.py
+
+  live:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out trusted main without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify live services review and downloads
+        run: python3 scripts/check_live_review.py
+"""
+
+
 def valid_services(extra: str = "", text_extra: str = "") -> bytes:
     markers = " ".join(REQUIRED_TEXT)
     return f"""<!doctype html><html lang="en"><head>
@@ -251,17 +315,11 @@ class DownloadAndRunTests(unittest.TestCase):
             )
             self.assertEqual(evidence["pdf_bytes"], 13)
 
-    def test_workflow_keeps_live_requests_off_pull_requests(self) -> None:
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/live-review.yml").read_text()
-        self.assertIn("permissions:\n  contents: read", workflow)
-        self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("github.event_name == 'schedule'", workflow)
-        self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
-        self.assertIn("github.ref == 'refs/heads/main'", workflow)
-        self.assertIn("python3 scripts/test_live_review.py", workflow)
-        self.assertIn("python3 scripts/check_live_review.py", workflow)
-        for path in ("services.html", "service-assets/**", PDF_PATH, ZIP_PATH):
-            self.assertGreaterEqual(workflow.count(path), 2)
+    def test_complete_live_review_workflow_contract_is_exact(self) -> None:
+        self.assertEqual(
+            LIVE_REVIEW_WORKFLOW.read_bytes(),
+            EXPECTED_LIVE_REVIEW_WORKFLOW.encode("utf-8"),
+        )
 
     def test_read_only_build_workflows_do_not_persist_checkout_credentials(self) -> None:
         root = Path(__file__).resolve().parents[1]

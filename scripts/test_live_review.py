@@ -4,7 +4,6 @@
 from email.message import Message
 import io
 from pathlib import Path
-import re
 import tempfile
 import unittest
 from urllib.request import Request
@@ -37,6 +36,7 @@ from check_live_review import (
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_REVIEW_WORKFLOW = ROOT / ".github/workflows/live-review.yml"
+CODEQL_WORKFLOW = ROOT / ".github/workflows/codeql.yml"
 EXPECTED_LIVE_REVIEW_WORKFLOW = """name: Live services and download integrity
 
 on:
@@ -96,6 +96,40 @@ jobs:
           ref: ${{ github.sha }}
       - name: Verify live services review and downloads
         run: python3 scripts/check_live_review.py
+"""
+EXPECTED_CODEQL_WORKFLOW = """name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - name: Analyze JavaScript
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 """
 
 
@@ -334,46 +368,11 @@ class DownloadAndRunTests(unittest.TestCase):
                 self.assertEqual(workflow.count("timeout-minutes: 10"), expected_timeouts)
                 self.assertIn("permissions:\n  contents: read", workflow)
 
-    def test_codeql_workflow_is_pinned_least_privilege_and_time_bounded(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/codeql.yml").read_text()
-        analyze = workflow.split("\njobs:\n  analyze:\n", 1)[1]
-        checkout_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
-        codeql_sha = "915412ff23e8b7659517e607487dbeae018f2934"
-
-        self.assertIn("permissions:\n  contents: read", workflow)
-        self.assertIn(
-            "permissions:\n      actions: read\n      contents: read\n      security-events: write",
-            analyze,
-        )
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertEqual(analyze.count("timeout-minutes: 15"), 1)
+    def test_complete_codeql_workflow_contract_is_exact(self) -> None:
         self.assertEqual(
-            analyze.count(
-                "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
-            ),
-            1,
+            CODEQL_WORKFLOW.read_bytes(),
+            EXPECTED_CODEQL_WORKFLOW.encode("utf-8"),
         )
-        self.assertEqual(analyze.count("persist-credentials: false"), 1)
-        self.assertEqual(analyze.count(f"github/codeql-action/init@{codeql_sha}"), 1)
-        self.assertEqual(analyze.count(f"github/codeql-action/analyze@{codeql_sha}"), 1)
-        self.assertEqual(analyze.count("# v4.39.5"), 2)
-        uses = re.findall(
-            r"(?m)^[ \t]*(?:- )?uses:[ \t]*([^\s#]+)", workflow
-        )
-        self.assertEqual(
-            uses,
-            [
-                f"actions/checkout@{checkout_sha}",
-                f"github/codeql-action/init@{codeql_sha}",
-                f"github/codeql-action/analyze@{codeql_sha}",
-            ],
-        )
-        for action in uses:
-            with self.subTest(action=action):
-                self.assertRegex(action, r"^[^@\s]+@[0-9a-f]{40}$")
-        self.assertIn("languages: javascript-typescript", analyze)
-        self.assertIn("queries: security-extended", analyze)
 
 
 if __name__ == "__main__":

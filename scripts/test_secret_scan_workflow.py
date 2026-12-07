@@ -2,71 +2,49 @@
 """Offline regression tests for the SpaceGhostKilla secret-scan workflow."""
 
 from pathlib import Path
-import re
 import unittest
 
 
-CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
-GITLEAKS_SHA = "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e"
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_SCAN_WORKFLOW = ROOT / ".github/workflows/secret-scan.yml"
 SITE_CHECKS_WORKFLOW = ROOT / ".github/workflows/site-checks.yml"
+EXPECTED_SECRET_SCAN_WORKFLOW = """name: Repository secret scan
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '41 1 * * 2'
+permissions:
+  contents: read
+concurrency:
+  group: sgk-secret-scan-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan repository history for secrets
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+"""
 
 
 class SecretScanWorkflowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.workflow = SECRET_SCAN_WORKFLOW.read_text()
-
-    def test_trusted_triggers_and_read_only_permissions(self) -> None:
-        triggers = self.workflow.split("on:\n", 1)[1].split("permissions:\n", 1)[0]
+    def test_complete_secret_scan_workflow_contract_is_exact(self) -> None:
         self.assertEqual(
-            triggers,
-            "  pull_request:\n"
-            "    branches: [main]\n"
-            "  push:\n"
-            "    branches: [main]\n"
-            "  workflow_dispatch:\n"
-            "  schedule:\n"
-            "    - cron: '41 1 * * 2'\n",
-        )
-        self.assertNotIn("pull_request_target", self.workflow)
-        self.assertEqual(self.workflow.count("permissions:\n  contents: read"), 1)
-        self.assertNotRegex(self.workflow, r"\bwrite(?:-all)?\b")
-
-    def test_actions_are_exactly_pinned(self) -> None:
-        self.assertEqual(
-            self.workflow.count(f"actions/checkout@{CHECKOUT_SHA}"), 1
-        )
-        self.assertEqual(
-            self.workflow.count(f"gitleaks/gitleaks-action@{GITLEAKS_SHA}"), 1
-        )
-        uses = re.findall(r"(?m)^\s*-?\s*uses:\s*([^\s#]+)", self.workflow)
-        self.assertEqual(len(uses), 2)
-        for action in uses:
-            with self.subTest(action=action):
-                self.assertRegex(action, r"^[^@\s]+@[0-9a-f]{40}$")
-
-    def test_scan_is_bounded_and_cancels_superseded_runs(self) -> None:
-        self.assertEqual(self.workflow.count("timeout-minutes: 10"), 1)
-        self.assertIn(
-            "concurrency:\n"
-            "  group: sgk-secret-scan-${{ github.ref }}\n"
-            "  cancel-in-progress: true",
-            self.workflow,
-        )
-
-    def test_checkout_and_gitleaks_keep_output_boundaries(self) -> None:
-        self.assertEqual(self.workflow.count("fetch-depth: 0"), 1)
-        self.assertEqual(self.workflow.count("persist-credentials: false"), 1)
-        self.assertEqual(
-            self.workflow.count("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}"), 1
-        )
-        self.assertEqual(
-            self.workflow.count("GITLEAKS_ENABLE_COMMENTS: 'false'"), 1
-        )
-        self.assertEqual(
-            self.workflow.count("GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'"), 1
+            SECRET_SCAN_WORKFLOW.read_bytes(),
+            EXPECTED_SECRET_SCAN_WORKFLOW.encode("utf-8"),
         )
 
     def test_site_checks_run_policy_test(self) -> None:
